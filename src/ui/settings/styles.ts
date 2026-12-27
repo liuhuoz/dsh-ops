@@ -21,6 +21,10 @@ export const SETTINGS_CSS = `
 .ops-reminder strong { font-size:17px; }
 .ops-reminder p { margin:12px 0; }
 .ops-reminder footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:18px; }
+.ops-reminder-error { color:var(--dsw-alias-state-error-primary); }
+.ops-reminder-error ul { margin:6px 0 0; padding-inline-start:20px; font-size:13px; overflow-wrap:anywhere; }
+.ops-reminder-section { margin:12px 0; font-size:13px; color:var(--dsw-alias-label-secondary); }
+.ops-reminder-section > div + div { margin-top:2px; }
 .ops-settings { display:flex; flex-direction:column; gap:12px; min-width:0; color:var(--dsw-alias-label-primary); font:inherit; }
 .ops-settings p { margin:0; line-height:1.55; overflow-wrap:anywhere; }
 .ops-group { display:flex; flex-direction:column; min-width:0; }
@@ -99,6 +103,16 @@ export const SETTINGS_CSS = `
 .ops-catalog-review summary { padding:4px 0; cursor:pointer; font-weight:600; }
 .ops-catalog-review ul { margin:0 0 6px; padding-inline-start:20px; max-height:200px; overflow:auto; }
 .ops-catalog-review li { margin:3px 0; }
+.ops-catalog-attention { margin-top:4px; }
+.ops-catalog-attention > div:first-child { font-weight:600; }
+.ops-catalog-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.ops-catalog-switch { display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer; }
+.ops-catalog-switch input { width:16px; height:16px; margin:0; accent-color:var(--dsw-alias-button-primary-fill); }
+.ops-catalog-switch input:disabled { opacity:.5; cursor:default; }
+.ops-catalog-records { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+.ops-catalog-record { padding:8px 10px; border:.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-md); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.ops-catalog-record.is-current { background:var(--dsw-alias-interactive-bg-hover); }
+.ops-catalog-confirm { margin-top:6px; }
 .ops-status-card { display:flex; flex-direction:column; gap:10px; padding:14px; border:.5px solid var(--dsw-alias-border-l2); border-radius:var(--dsw-radius-lg); min-width:0; }
 /* The facts sit on their own surface, the way the PowerShell plugin's card nests its
    estimate block: the card is the object, the shaded body is what it reports. */
