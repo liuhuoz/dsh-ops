@@ -7,8 +7,8 @@ import { dshHome, PACKAGE_ROOT } from '../paths.js'
 import { RuntimeActions } from './runtime-actions.js'
 import type { RuntimeProcessRunner } from './runtime-actions.js'
 import { RUNTIME_DESCRIPTORS } from './runtime-contract.js'
-import { WizardActions } from './wizard-actions.js'
 import { CatalogMaintainer } from './catalog-maintainer.js'
+import { CatalogPins } from './catalog-pins.js'
 import type { DefaultPresetResult } from './runtime-contract.js'
 
 declare module '@deepseek-ai/cordis' { interface Context { opsSettings: RuntimeActions } }
@@ -47,12 +47,11 @@ async function restoreRow(owner: Context | undefined, revision: number): Promise
 export function mountRuntimeSettings(root: Context, options: { owner?: Context; config?: () => unknown;
   applyDefaultPreset?: () => Promise<DefaultPresetResult> } = {}): void {
   root.inject(['typert', 'subprocess'], ctx => {
-    // The catalog maintainer and legacy wizard need the live context (model, tool and
-    // settings services) plus the composed row config, so both are built here rather
-    // than inside the shell actions.
+    // The maintainer needs the live context (model, tool and settings services) plus the
+    // composed row config, so it is built here rather than inside the shell actions.
     const catalog = new CatalogMaintainer({ context: ctx, ...(options.config === undefined ? {} : { config: options.config }) })
-    const wizard = new WizardActions({ context: ctx, ...(options.config === undefined ? {} : { config: options.config }) })
-    const service = new RuntimeActions({ run: runtimeProcessRunner(ctx.subprocess), wizard, catalog,
+    const pins = new CatalogPins({ context: ctx, catalog, ...(options.config === undefined ? {} : { config: options.config }) })
+    const service = new RuntimeActions({ run: runtimeProcessRunner(ctx.subprocess), catalog, pins,
       config: options.config, applyDefaultPreset: options.applyDefaultPreset, restore: revision => restoreRow(options.owner, revision) })
     ctx.provide('opsSettings', service)
     ctx.typert.register({ package: 'dsh-ops', face: 'host', schemas: [], model: { services: [], events: [], objects: [] }, invocations: RUNTIME_DESCRIPTORS })

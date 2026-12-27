@@ -1,4 +1,3 @@
-import type { MaintenanceRequest, MaintenanceReport } from './maintenance-contract.js'
 /** Operator runtime plans: fixed actions, one-use previews, serialized execution. */
 import { randomUUID, createHash } from 'node:crypto'
 import fs from 'node:fs'
@@ -17,8 +16,8 @@ import { companionVersion } from './companion.js'
 import { effectiveMode, resolveMergedConfig } from './merged.js'
 import type { UpgradeProcessResult } from '../shells/pwsh-upgrade.js'
 import { parseAction, parseSelection } from './runtime-contract.js'
-import type { WizardActions } from './wizard-actions.js'
-import type { WizardCatalog, WizardChoice, WizardDecision, WizardPinRequest, WizardPinsView, WizardResult, WizardTarget } from './wizard-contract.js'
+import type { WizardPinRequest, WizardPinsView } from './catalog-pins-contract.js'
+import type { CatalogPins } from './catalog-pins.js'
 import type { CatalogMaintainer } from './catalog-maintainer.js'
 import type { CatalogActionResult, CatalogMaintenanceStatus, CatalogModelsView, CatalogRoute } from './catalog-contract.js'
 import type { DefaultPresetResult, InstallProgress, RuntimeAction, RuntimePlan, RuntimeResult, RuntimeSnapshot, RuntimeSelection, RuntimeSelectionRequest,
@@ -35,10 +34,10 @@ export interface RuntimeActionOptions {
   config?: () => unknown
   /** The one-shot default-preset action; absent when the preset is not registered. */
   applyDefaultPreset?: () => Promise<DefaultPresetResult>
-  /** The catalog wizard; absent in fixtures that only exercise the shell actions. */
-  wizard?: WizardActions
   /** The catalog maintainer; absent in fixtures that only exercise the shell actions. */
   catalog?: CatalogMaintainer
+  /** The pinned-host whitelist service; absent when only shell or catalog actions are exercised. */
+  pins?: CatalogPins
   restore?: (revision: number) => Promise<boolean>
 }
 type Preview = Omit<RuntimePlan, 'id'>
@@ -47,8 +46,8 @@ const digest = (value: unknown): string => createHash('sha256').update(JSON.stri
 
 export class RuntimeActions {
   readonly typertRemote: TypertGatewayBinding<this> = Object.freeze({ service: this, serviceKey: 'opsSettings', namespace: 'opsSettings' })
-  private readonly options: Required<Omit<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'wizard' | 'catalog' | 'restore'>>
-    & Pick<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'wizard' | 'catalog' | 'restore'>
+  private readonly options: Required<Omit<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'catalog' | 'pins' | 'restore'>>
+    & Pick<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'catalog' | 'pins' | 'restore'>
   private readonly plans = new Map<string, { action: RuntimeAction; fingerprint: string; expires: number }>()
   private readonly lifetime = new AbortController()
   private busy = false
@@ -58,13 +57,12 @@ export class RuntimeActions {
     this.options = { env: process.env, platform: process.platform, arch: process.arch, now: Date.now, ...options }
   }
   async restoreConfig(revision: number): Promise<boolean> {
-    const catalog = this.options.catalog
-    const wizard = this.options.wizard
     const restore = this.options.restore
-    if (this.busy || this.lifetime.signal.aborted || !restore || (catalog === undefined && wizard === undefined)) return false
+    if (this.busy || this.lifetime.signal.aborted || !restore) return false
     this.busy = true
     try {
-      if (catalog === undefined) return await wizard!.withReset(restore, revision)
+      const catalog = this.options.catalog
+      if (catalog === undefined) return await restore(revision)
       const outcome = await catalog.exclusive(async () => {
         const restored = await restore(revision)
         if (restored) await catalog.dispose()
@@ -74,55 +72,15 @@ export class RuntimeActions {
     } finally { this.busy = false }
   }
 
-  /** Read-only target for the official PTC session draft. */
-  wizardTarget(): WizardTarget {
-    if (!this.options.wizard) throw new Error('The catalog wizard is not mounted')
-    return this.options.wizard.maintenanceTarget()
-  }
-  async maintain(request: MaintenanceRequest, signal?: AbortSignal): Promise<MaintenanceReport> {
-    if (!this.options.wizard) throw new Error('Maintenance unavailable')
-    return this.options.wizard.maintain(request, AbortSignal.any([this.lifetime.signal, ...(signal ? [signal] : [])]))
-  }
   /** Read the always-visible host list for the organizer card. */
   wizardPins(): WizardPinsView {
-    if (!this.options.wizard) throw new Error('The catalog wizard is not mounted')
-    return this.options.wizard.pins()
+    if (!this.options.pins) throw new Error('The catalog pins service is not mounted')
+    return this.options.pins.pins()
   }
   /** Save a reviewed always-visible host list without calling a model. */
   async wizardSetPins(request: WizardPinRequest): Promise<WizardPinsView> {
-    if (!this.options.wizard) throw new Error('The catalog wizard is not mounted')
-    return this.options.wizard.setPins(request)
-  }
-  async wizardModels(): Promise<WizardCatalog> {
-    return this.options.wizard === undefined
-      ? { status: 'unavailable', models: [], note: 'the catalog wizard is not mounted in this deployment' }
-      : this.options.wizard.models()
-  }
-  /**
-   * Ask one model for catalog entries. The only call in this package that spends the
-   * operator's model quota, which is why it exists solely behind an explicit click.
-   * @param choice - the route the operator picked.
-   * @returns what was written, or why nothing was.
-   */
-  async wizardRun(choice: WizardChoice): Promise<WizardResult> {
-    return this.options.wizard === undefined
-      ? { status: 'unavailable', message: 'the catalog wizard is not mounted in this deployment' }
-      : this.options.wizard.run(choice)
-  }
-  async wizardApply(decision: WizardDecision): Promise<WizardResult> {
-    return this.options.wizard === undefined
-      ? { status: 'unavailable', message: 'the catalog wizard is not mounted in this deployment' }
-      : this.options.wizard.apply(decision)
-  }
-  /**
-   * Remember one route without calling it.
-   * @param choice - the route to store.
-   * @returns the refreshed list.
-   */
-  async wizardRemember(choice: WizardChoice): Promise<WizardCatalog> {
-    return this.options.wizard === undefined
-      ? { status: 'unavailable', models: [], note: 'the catalog wizard is not mounted in this deployment' }
-      : this.options.wizard.remember(choice)
+    if (!this.options.pins) throw new Error('The catalog pins service is not mounted')
+    return this.options.pins.setPins(request)
   }
   /** Derived maintenance status and durable history records. */
   catalogStatus(): CatalogMaintenanceStatus {

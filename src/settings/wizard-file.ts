@@ -12,10 +12,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { readIndexText } from '../ptc/tool-index.js'
 
-/** Temporary local copy for catalogDocument until phase 3 removes the legacy writer. */
-type ProposedTool =
-  | { id: string; name: string; description: string; kind: 'host'; target: string }
-  | { id: string; name: string; description: string; kind: 'executor'; executor: string }
 
 /** Missing is distinct from an existing document that cannot be validated. */
 export function readExisting(file: string, home?: string): string | undefined {
@@ -62,17 +58,6 @@ export function resolveCatalogTarget(userFile: string | undefined, home: string)
     return { reason: 'toolIndexFile must not name an internal maintenance state file' }
   }
   return { relative: userFile, absolute }
-}
-
-/**
- * Render the catalog document for accepted entries.
- * @param tools - the entries to write, already reduced to their allowed keys.
- * @param metadata - preserve extra document fields accepted by the reader.
- * @returns the JSON text, newline-terminated.
- */
-export function catalogDocument(tools: readonly ProposedTool[], metadata: Record<string, unknown> = {}): string {
-  const version = metadata.version === 3 ? 3 : 2
-  return JSON.stringify({ ...metadata, version, tools }, null, 2) + '\n'
 }
 
 /**

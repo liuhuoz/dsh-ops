@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { WizardPinsView } from '../../settings/wizard-contract.js'
+import type { WizardPinsView } from '../../settings/catalog-pins-contract.js'
 import type { RuntimeRemote } from '../../settings/runtime-contract.js'
 import type { Translator } from './locales.js'
 

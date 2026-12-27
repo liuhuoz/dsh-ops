@@ -1,8 +1,6 @@
-import { parseMaintenance, type MaintenanceReport, type MaintenanceRequest } from './maintenance-contract.js'
 /** Shared strict descriptors for operator-only settings actions; no host value imports. */
 import type { InvocationDescriptor, RemoteResult, TypertCodec } from '../host/types.js'
-import { parseWizardChoice, parseWizardDecision, parseWizardPinRequest } from './wizard-contract.js'
-import type { WizardRemote } from './wizard-contract.js'
+import { parseWizardPinRequest, type CatalogPinsRemote } from './catalog-pins-contract.js'
 import { parseCatalogAutoMaintenance, parseCatalogRoute, parseCatalogVersionId, type CatalogRemote } from './catalog-contract.js'
 export const RUNTIME_ACTIONS = ['install-bash', 'remove-bash', 'upgrade-pwsh'] as const
 export type RuntimeAction = typeof RUNTIME_ACTIONS[number]
@@ -74,8 +72,7 @@ export interface RuntimeSelectionRequest {
   source: BashSource
   path?: string
 }
-export interface RuntimeRemote extends WizardRemote, CatalogRemote {
-  maintain(request: MaintenanceRequest, signal?: AbortSignal): Promise<RemoteResult<MaintenanceReport>>
+export interface RuntimeRemote extends CatalogRemote, CatalogPinsRemote {
   snapshot(): Promise<RemoteResult<RuntimeSnapshot>>
   plan(action: RuntimeAction): Promise<RemoteResult<RuntimePlan>>
   select(selection: RuntimeSelectionRequest): Promise<RemoteResult<RuntimeSelection>>
@@ -133,7 +130,6 @@ function planId(value: unknown): string {
   return value
 }
 const jsonResult = codec('RuntimeResult', value => value)
-const wizardChoice = codec('WizardChoice', parseWizardChoice)
 function method(name: string, parameter?: { wire: string; codec: TypertCodec }, cancellable = false): InvocationDescriptor {
   return { id: `dsh-ops#opsSettings/${name}`, service: 'opsSettings', namespace: 'opsSettings', method: name,
     invocation: { kind: 'direct' }, result: jsonResult,
@@ -151,14 +147,6 @@ export const RUNTIME_DESCRIPTORS: readonly InvocationDescriptor[] = Object.freez
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Expected an OPS settings revision')
     return value
   }) }),
-  method('wizardTarget'),
-  method('maintain', { wire: 'request', codec: codec('MaintenanceRequest', parseMaintenance) }, true),
-  // Only the optional legacy wizard uses the following actions:
-  // listing routes is free, running spends the operator's quota, remembering writes
-  // only this plugin's own memory file.
-  method('wizardModels'), method('wizardRun', { wire: 'choice', codec: wizardChoice }),
-  method('wizardApply', { wire: 'decision', codec: codec('WizardDecision', parseWizardDecision) }),
-  method('wizardRemember', { wire: 'choice', codec: wizardChoice }),
   // The organizer card reads and saves the always-visible host list; neither call invokes a model.
   method('wizardPins'), method('wizardSetPins', { wire: 'request', codec: codec('WizardPinRequest', parseWizardPinRequest) }),
   // Catalog maintainer actions: status, routes, rebuild, retry and version restore.
