@@ -19,6 +19,8 @@ import type { UpgradeProcessResult } from '../shells/pwsh-upgrade.js'
 import { parseAction, parseSelection } from './runtime-contract.js'
 import type { WizardActions } from './wizard-actions.js'
 import type { WizardCatalog, WizardChoice, WizardDecision, WizardPinRequest, WizardPinsView, WizardResult, WizardTarget } from './wizard-contract.js'
+import type { CatalogMaintainer } from './catalog-maintainer.js'
+import type { CatalogActionResult, CatalogMaintenanceStatus, CatalogModelsView, CatalogRoute } from './catalog-contract.js'
 import type { DefaultPresetResult, InstallProgress, RuntimeAction, RuntimePlan, RuntimeResult, RuntimeSnapshot, RuntimeSelection, RuntimeSelectionRequest,
   BashResolutionView, BashSourceKind, ModeBashView } from './runtime-contract.js'
 
@@ -35,6 +37,8 @@ export interface RuntimeActionOptions {
   applyDefaultPreset?: () => Promise<DefaultPresetResult>
   /** The catalog wizard; absent in fixtures that only exercise the shell actions. */
   wizard?: WizardActions
+  /** The catalog maintainer; absent in fixtures that only exercise the shell actions. */
+  catalog?: CatalogMaintainer
   restore?: (revision: number) => Promise<boolean>
 }
 type Preview = Omit<RuntimePlan, 'id'>
@@ -43,8 +47,8 @@ const digest = (value: unknown): string => createHash('sha256').update(JSON.stri
 
 export class RuntimeActions {
   readonly typertRemote: TypertGatewayBinding<this> = Object.freeze({ service: this, serviceKey: 'opsSettings', namespace: 'opsSettings' })
-  private readonly options: Required<Omit<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'wizard' | 'restore'>>
-    & Pick<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'wizard' | 'restore'>
+  private readonly options: Required<Omit<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'wizard' | 'catalog' | 'restore'>>
+    & Pick<RuntimeActionOptions, 'run' | 'config' | 'applyDefaultPreset' | 'wizard' | 'catalog' | 'restore'>
   private readonly plans = new Map<string, { action: RuntimeAction; fingerprint: string; expires: number }>()
   private readonly lifetime = new AbortController()
   private busy = false
@@ -54,11 +58,20 @@ export class RuntimeActions {
     this.options = { env: process.env, platform: process.platform, arch: process.arch, now: Date.now, ...options }
   }
   async restoreConfig(revision: number): Promise<boolean> {
+    const catalog = this.options.catalog
     const wizard = this.options.wizard
-    if (this.busy || this.lifetime.signal.aborted || !wizard || !this.options.restore) return false
+    const restore = this.options.restore
+    if (this.busy || this.lifetime.signal.aborted || !restore || (catalog === undefined && wizard === undefined)) return false
     this.busy = true
-    try { return await wizard.withReset(this.options.restore, revision) }
-    finally { this.busy = false }
+    try {
+      if (catalog === undefined) return await wizard!.withReset(restore, revision)
+      const outcome = await catalog.exclusive(async () => {
+        const restored = await restore(revision)
+        if (restored) await catalog.dispose()
+        return restored
+      })
+      return outcome.ran && outcome.value === true
+    } finally { this.busy = false }
   }
 
   /** Read-only target for the official PTC session draft. */
@@ -110,6 +123,48 @@ export class RuntimeActions {
     return this.options.wizard === undefined
       ? { status: 'unavailable', models: [], note: 'the catalog wizard is not mounted in this deployment' }
       : this.options.wizard.remember(choice)
+  }
+  /** Derived maintenance status and durable history records. */
+  catalogStatus(): CatalogMaintenanceStatus {
+    return this.options.catalog === undefined
+      ? { pending: [], stale: [], orphaned: [], autoMaintenance: false, failures: [], records: [] }
+      : this.options.catalog.status()
+  }
+  /** List the provider/model routes automatic maintenance can use. */
+  async catalogModels(): Promise<CatalogModelsView> {
+    return this.options.catalog === undefined
+      ? { status: 'unavailable', models: [], note: 'the catalog maintainer is not mounted in this deployment' }
+      : this.options.catalog.models()
+  }
+  /** Remember one route for later automatic and manual calls. */
+  async catalogRememberRoute(route: CatalogRoute): Promise<CatalogModelsView> {
+    return this.options.catalog === undefined
+      ? { status: 'unavailable', models: [], note: 'the catalog maintainer is not mounted in this deployment' }
+      : this.options.catalog.rememberRoute(route)
+  }
+  /** One explicit full rebuild request. */
+  async catalogRebuild(): Promise<CatalogActionResult> {
+    return this.options.catalog === undefined
+      ? { status: 'unavailable', message: 'the catalog maintainer is not mounted in this deployment' }
+      : this.options.catalog.rebuildNow()
+  }
+  /** Retry only the catalog targets currently recorded as failed. */
+  async catalogRetryFailed(): Promise<CatalogMaintenanceStatus> {
+    return this.options.catalog === undefined
+      ? { pending: [], stale: [], orphaned: [], autoMaintenance: false, failures: [], records: [] }
+      : this.options.catalog.retryFailedNow()
+  }
+  /** Persist the background auto-maintenance switch; turning off aborts automatic work safely. */
+  async catalogSetAutoMaintenance(enabled: boolean): Promise<CatalogMaintenanceStatus> {
+    return this.options.catalog === undefined
+      ? { pending: [], stale: [], orphaned: [], autoMaintenance: false, failures: [], records: [] }
+      : this.options.catalog.setAutoMaintenance(enabled)
+  }
+  /** Restore one historical successful catalog version. */
+  async catalogRestoreVersion(versionId: string): Promise<CatalogActionResult> {
+    return this.options.catalog === undefined
+      ? { status: 'unavailable', message: 'the catalog maintainer is not mounted in this deployment' }
+      : this.options.catalog.restoreVersion(versionId)
   }
   snapshot(): RuntimeSnapshot {
     const powerShell = hostPwshUpgradePlan(this.options)
@@ -284,5 +339,6 @@ export class RuntimeActions {
     this.lifetime.abort(new Error('Shell settings component unloaded'))
     this.plans.clear()
     await Promise.allSettled([...this.active])
+    await this.options.catalog?.dispose().catch(() => {})
   }
 }

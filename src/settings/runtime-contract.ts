@@ -3,6 +3,7 @@ import { parseMaintenance, type MaintenanceReport, type MaintenanceRequest } fro
 import type { InvocationDescriptor, RemoteResult, TypertCodec } from '../host/types.js'
 import { parseWizardChoice, parseWizardDecision, parseWizardPinRequest } from './wizard-contract.js'
 import type { WizardRemote } from './wizard-contract.js'
+import { parseCatalogAutoMaintenance, parseCatalogRoute, parseCatalogVersionId, type CatalogRemote } from './catalog-contract.js'
 export const RUNTIME_ACTIONS = ['install-bash', 'remove-bash', 'upgrade-pwsh'] as const
 export type RuntimeAction = typeof RUNTIME_ACTIONS[number]
 /** The executors an operator may choose: the packaged Niubash rung, or a Git Bash/MSYS executable. */
@@ -73,7 +74,7 @@ export interface RuntimeSelectionRequest {
   source: BashSource
   path?: string
 }
-export interface RuntimeRemote extends WizardRemote {
+export interface RuntimeRemote extends WizardRemote, CatalogRemote {
   maintain(request: MaintenanceRequest, signal?: AbortSignal): Promise<RemoteResult<MaintenanceReport>>
   snapshot(): Promise<RemoteResult<RuntimeSnapshot>>
   plan(action: RuntimeAction): Promise<RemoteResult<RuntimePlan>>
@@ -160,5 +161,13 @@ export const RUNTIME_DESCRIPTORS: readonly InvocationDescriptor[] = Object.freez
   method('wizardRemember', { wire: 'choice', codec: wizardChoice }),
   // The organizer card reads and saves the always-visible host list; neither call invokes a model.
   method('wizardPins'), method('wizardSetPins', { wire: 'request', codec: codec('WizardPinRequest', parseWizardPinRequest) }),
+  // Catalog maintainer actions: status, routes, rebuild, retry and version restore.
+  method('catalogStatus'),
+  method('catalogModels'),
+  method('catalogRememberRoute', { wire: 'route', codec: codec('CatalogRoute', parseCatalogRoute) }),
+  method('catalogRebuild'),
+  method('catalogRetryFailed'),
+  method('catalogSetAutoMaintenance', { wire: 'enabled', codec: codec('CatalogAutoMaintenance', parseCatalogAutoMaintenance) }),
+  method('catalogRestoreVersion', { wire: 'versionId', codec: codec('CatalogVersionId', parseCatalogVersionId) }),
 ])
 export const RUNTIME_REMOTE = Object.freeze({ package: 'dsh-ops', descriptors: RUNTIME_DESCRIPTORS })

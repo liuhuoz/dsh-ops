@@ -10,8 +10,10 @@ import { RuntimeActions } from '../lib/settings/runtime-actions.js'
 import { gitBashCandidates } from '../lib/shells/manager.js'
 import { RUNTIME_DESCRIPTORS } from '../lib/settings/runtime-contract.js'
 import { runtimeProcessRunner, mountRuntimeSettings } from '../lib/settings/runtime-host.js'
-import { assert, test, report, TEST_HOME } from './lib/harness.mjs'
+import { checkName, flatCheckName } from '../lib/settings/catalog-model.js'
+import { assert, test, report, TEST_HOME, waitFor } from './lib/harness.mjs'
 import { ownerPeer } from './lib/peer.mjs'
+import { candidate } from '../lib/settings/maintenance-batch.js'
 const active = () => new AbortController().signal
 const fixture = label => { const home = path.join(TEST_HOME, label); fs.mkdirSync(home, { recursive: true }); return { DSH_HOME: home } }
 const success = async () => ({ started: true, exitCode: 0, signal: null })
@@ -316,6 +318,93 @@ await test('the installed wizard RPCs preview and merge through the owner gatewa
     assert.deepEqual(updated.pinned, ['fresh'])
     assert.deepEqual(wrote, [{ namespace: 'dsh-ops', value: { 'ops-ptc': { pinnedHostTools: ['fresh'] } } }])
   } finally { await ctx.fiber.dispose() }
+})
+
+await test('the installed catalog RPCs expose status, route selection, manual rebuild and undo', async () => {
+  const ctx = new Context(); ctx.logger.level = 0
+  const file = 'gateway-catalog.json', absolute = path.join(TEST_HOME, file)
+  const freshStamp = candidate({ name: 'fresh', description: 'Fresh host tool' }, { name: 'fresh', description: 'Fresh host tool' }).fingerprint
+  const original = JSON.stringify({ version: 3, tools: [{ id: 'manual', name: 'Fresh tool', description: 'Fresh tool.', kind: 'host', target: 'fresh' }], groups: [], opsToolRevisions: { fresh: freshStamp } }, null, 2) + '\n'
+  fs.writeFileSync(absolute, original)
+  const refreshed = []
+  let calls = 0
+  try {
+    ctx.provide('remoteAccess', { decide: () => ({ kind: 'allow' }) })
+    ctx.provide('llm', { listProviders: () => [{ id: 'p' }], listModels: async () => [{ id: 'm' }],
+      async *stream(options) { calls++
+        if (options.tools?.[0]?.name === flatCheckName) {
+          yield { type: 'block-end', block: { type: 'tool-call', name: flatCheckName,
+            arguments: JSON.stringify({ entries: [{ index: 0, name: 'Fresh tool', description: 'Fresh tool.' }] }) } }
+          yield { type: 'finish', reason: { kind: 'tool-calls' } }
+        } else {
+          yield { type: 'text-delta', text: JSON.stringify({ groups: [], flat: ['fresh'] }) }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        } } })
+    ctx.provide('tools', { getAll: () => [{ name: 'fresh', description: 'Fresh host tool' }] })
+    ctx.on('dsh-ops/catalog-saved', path => refreshed.push(path))
+    await ctx.plugin(Registry); await ctx.plugin(Subprocess, {}); await ctx.plugin(Gateway, {})
+    await ctx.plugin({ apply: inner => mountRuntimeSettings(inner, { config: () => ({ 'ops-ptc': { toolIndexFile: file } }) }) })
+    await new Promise(resolve => setImmediate(resolve))
+    const peer = ownerPeer(ctx, active())
+    const invoke = (method, args) => ctx.typertGateway.invoke({ namespace: 'opsSettings', method, args, peer })
+    const status = await invoke('catalogStatus', {})
+    assert.equal(Array.isArray(status.pending), true, JSON.stringify(status))
+    const models = await invoke('catalogModels', {})
+    assert.equal(models.status, 'completed', JSON.stringify(models))
+    await assert.rejects(invoke('catalogRememberRoute', { route: { provider: 'p', model: 'm', extra: true } }), /failed boundary validation/)
+    const remembered = await invoke('catalogRememberRoute', { route: { provider: 'p', model: 'm' } })
+    assert.equal(remembered.selected, 'p\0m')
+    await waitFor(async () => (await invoke('catalogStatus', {})).busy === undefined)
+    assert.deepEqual(refreshed, [])
+    assert.equal(calls, 0)
+    const saved = await invoke('catalogRebuild', {})
+    assert.equal(saved.status, 'written', JSON.stringify(saved))
+    assert.equal(calls, 2)
+    const retried = await invoke('catalogRetryFailed', {})
+    assert.equal(Array.isArray(retried.failures), true, JSON.stringify(retried))
+    assert.equal(calls, 2)
+    assert.deepEqual(refreshed, [absolute])
+    const savedDoc = JSON.parse(fs.readFileSync(absolute))
+    assert.equal(savedDoc.tools.some(item => item.target === 'fresh'), true)
+    const afterFirst = await invoke('catalogStatus', {})
+    const firstVersion = afterFirst.records.find(record => record.type === 'version' && record.current)
+    assert.ok(firstVersion, JSON.stringify(afterFirst.records))
+    const rebuiltAgain = await invoke('catalogRebuild', {})
+    assert.equal(rebuiltAgain.status, 'written', JSON.stringify(rebuiltAgain))
+    assert.equal(calls, 4)
+    const afterSecond = await invoke('catalogStatus', {})
+    assert.equal(afterSecond.records.filter(record => record.type === 'version').length, 2)
+    const restored = await invoke('catalogRestoreVersion', { versionId: firstVersion.id })
+    assert.equal(restored.status, 'written', JSON.stringify(restored))
+    assert.equal(calls, 4)
+    const afterRestore = await invoke('catalogStatus', {})
+    assert.equal(afterRestore.records.find(record => record.type === 'version' && record.current)?.id, firstVersion.id)
+    assert.equal(afterRestore.records.some(record => record.type === 'switch' && record.toVersionId === firstVersion.id), true)
+    assert.equal(afterRestore.lastSuccess?.at, firstVersion.at)
+    assert.equal(JSON.parse(fs.readFileSync(absolute, 'utf8')).tools.some(item => item.target === 'fresh'), true)
+  } finally { await ctx.fiber.dispose() }
+})
+
+await test('restoreConfig is refused while catalog maintenance is busy and disposes the maintainer after success', async () => {
+  let restored = 0, disposed = 0, busy = true
+  const catalog = {
+    async exclusive(task) { if (busy) return { ran: false }; return { ran: true, value: await task() } },
+    async dispose() { disposed++ },
+  }
+  const service = new RuntimeActions(options('restore-catalog', { catalog, restore: async () => { restored++; return true } }))
+  assert.equal(await service.restoreConfig(1), false)
+  assert.equal(restored, 0)
+  busy = false
+  assert.equal(await service.restoreConfig(1), true)
+  assert.equal(restored, 1)
+  assert.equal(disposed, 1)
+  let refusedDisposed = 0
+  const refusing = new RuntimeActions(options('restore-catalog-refused', {
+    catalog: { async exclusive(task) { return { ran: true, value: await task() } }, async dispose() { refusedDisposed++ } },
+    restore: async () => false,
+  }))
+  assert.equal(await refusing.restoreConfig(1), false)
+  assert.equal(refusedDisposed, 0)
 })
 
 report('settings-runtime')

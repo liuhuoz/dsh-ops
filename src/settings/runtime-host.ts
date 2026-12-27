@@ -8,6 +8,7 @@ import { RuntimeActions } from './runtime-actions.js'
 import type { RuntimeProcessRunner } from './runtime-actions.js'
 import { RUNTIME_DESCRIPTORS } from './runtime-contract.js'
 import { WizardActions } from './wizard-actions.js'
+import { CatalogMaintainer } from './catalog-maintainer.js'
 import type { DefaultPresetResult } from './runtime-contract.js'
 
 declare module '@deepseek-ai/cordis' { interface Context { opsSettings: RuntimeActions } }
@@ -46,13 +47,16 @@ async function restoreRow(owner: Context | undefined, revision: number): Promise
 export function mountRuntimeSettings(root: Context, options: { owner?: Context; config?: () => unknown;
   applyDefaultPreset?: () => Promise<DefaultPresetResult> } = {}): void {
   root.inject(['typert', 'subprocess'], ctx => {
-    // The wizard needs the live context (model, tool and settings services) plus the
-    // composed row config, so it is built here rather than inside the shell actions.
+    // The catalog maintainer and legacy wizard need the live context (model, tool and
+    // settings services) plus the composed row config, so both are built here rather
+    // than inside the shell actions.
+    const catalog = new CatalogMaintainer({ context: ctx, ...(options.config === undefined ? {} : { config: options.config }) })
     const wizard = new WizardActions({ context: ctx, ...(options.config === undefined ? {} : { config: options.config }) })
-    const service = new RuntimeActions({ run: runtimeProcessRunner(ctx.subprocess), wizard,
+    const service = new RuntimeActions({ run: runtimeProcessRunner(ctx.subprocess), wizard, catalog,
       config: options.config, applyDefaultPreset: options.applyDefaultPreset, restore: revision => restoreRow(options.owner, revision) })
     ctx.provide('opsSettings', service)
     ctx.typert.register({ package: 'dsh-ops', face: 'host', schemas: [], model: { services: [], events: [], objects: [] }, invocations: RUNTIME_DESCRIPTORS })
     ctx.effect(() => () => service.dispose(), 'dsh-ops: runtime settings actions')
+    void catalog.start().catch(error => ctx.logger?.warn?.('dsh-ops: catalog maintenance failed to start: ' + (error instanceof Error ? error.message : String(error))))
   })
 }
