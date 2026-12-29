@@ -32,6 +32,24 @@ export interface CatalogRefusal { reason: string }
 const INTERNAL_STATE_FILES = new Set(['dsh-ops/wizard.json', 'dsh-ops/catalog-state.json', 'dsh-ops/catalog-policy.json'])
 const INTERNAL_STATE_PREFIXES = ['dsh-ops/catalog-versions/']
 
+/** Resolve existing path components while preserving a not-yet-created tail. */
+function canonicalPath(input: string): string {
+  const absolute = path.resolve(input)
+  let current = absolute
+  const tail: string[] = []
+  while (true) {
+    try {
+      const real = fs.realpathSync.native(current)
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return absolute
+      tail.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
 /**
  * Resolve the row's `toolIndexFile` against the DSH home.
  *
@@ -53,8 +71,10 @@ export function resolveCatalogTarget(userFile: string | undefined, home: string)
   const absolute = path.resolve(home, userFile)
   const root = path.resolve(home)
   if (absolute !== root && !absolute.startsWith(root + path.sep)) return { reason: 'toolIndexFile must stay inside the DSH home' }
-  const normalized = process.platform === 'win32' ? segments.join('/').toLowerCase() : segments.join('/')
-  if (INTERNAL_STATE_FILES.has(normalized) || INTERNAL_STATE_PREFIXES.some(prefix => normalized.startsWith(prefix))) {
+  const relative = path.relative(canonicalPath(root), canonicalPath(absolute))
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return { reason: 'toolIndexFile must stay inside the DSH home' }
+  const normalized = relative.split(path.sep).join('/').toLowerCase()
+  if (INTERNAL_STATE_FILES.has(normalized) || INTERNAL_STATE_PREFIXES.some(prefix => normalized === prefix.slice(0, -1) || normalized.startsWith(prefix))) {
     return { reason: 'toolIndexFile must not name an internal maintenance state file' }
   }
   return { relative: userFile, absolute }

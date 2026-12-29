@@ -1,6 +1,7 @@
 /** ignoredHostTools config parsing and shared host-prefix helpers. */
+import fs from 'node:fs'
 import path from 'node:path'
-import { assert, test, report } from './lib/harness.mjs'
+import { assert, test, report, withTempDir } from './lib/harness.mjs'
 import { normalizeHostPrefix, matchesHostPrefix } from '../lib/ptc/tool-index.js'
 import { resolveModeConfig } from '../lib/presets/config.js'
 import { resolveCatalogTarget } from '../lib/settings/wizard-file.js'
@@ -42,5 +43,26 @@ await test('catalog target refuses internal maintenance state files', () => {
   assert.equal('absolute' in allowed, true, JSON.stringify(allowed))
   assert.equal('reason' in resolveCatalogTarget('dsh-ops/wizard.json.bak', home), false)
 })
+
+await test('catalog target refuses symlink aliases and mixed-case internal state paths', () => withTempDir('catalog-target-aliases', async home => {
+  const ops = path.join(home, 'dsh-ops')
+  fs.mkdirSync(path.join(ops, 'catalog-versions'), { recursive: true })
+  fs.writeFileSync(path.join(ops, 'catalog-state.json'), '{"version":2}\n')
+  fs.writeFileSync(path.join(ops, 'wizard.json'), '{"provider":"p","model":"m"}\n')
+  const alias = path.join(home, 'alias')
+  fs.symlinkSync(ops, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  for (const value of [
+    'alias/catalog-state.json', 'alias/wizard.json', 'alias/catalog-policy.json', 'alias/catalog-versions/evil.json',
+    'DSH-OPS/Wizard.JSON', 'Dsh-Ops/CATALOG-VERSIONS/x.json', 'dsh-ops/catalog-versions',
+  ]) {
+    const target = resolveCatalogTarget(value, home)
+    assert.equal('reason' in target, true, value + ' ' + JSON.stringify(target))
+    assert.match(target.reason, /internal maintenance state/u)
+  }
+  const allowed = resolveCatalogTarget('dsh-ops/tools.json', home)
+  assert.equal('absolute' in allowed, true, JSON.stringify(allowed))
+  assert.equal('reason' in resolveCatalogTarget('dsh-ops/wizard.json.bak', home), false)
+  assert.equal('absolute' in resolveCatalogTarget('alias/tools.json', home), true)
+}))
 
 report('catalog-config')
