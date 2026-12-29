@@ -28,8 +28,6 @@ import { readExisting, resolveCatalogTarget, type CatalogTarget } from './wizard
 import { enumerableHostTools } from './wizard-tools.js'
 import { verifyBindings, type BindingReport } from './maintenance-verify.js'
 
-
-
 /** Owns the automatic maintenance loop; all document writes go through its single CatalogStore. */
 export class CatalogMaintainer {
   private readonly options: CatalogMaintainerOptions
@@ -862,6 +860,17 @@ export class CatalogMaintainer {
     if (!cfg.target) return { status: 'unavailable', message: cfg.reason ?? 'no catalog target' }
     this.busy = 'restore'
     try { return await this.store.restoreVersion(cfg.target.absolute, versionId) }
+    finally { this.busy = undefined; this.flushPending() }
+  }
+
+  /** Restore the pre-rebuild backup when the catalog is still that rebuild's output. */
+  async undoRebuild(): Promise<CatalogOperationResult> {
+    if (this.disposed) return { status: 'unavailable', message: 'maintenance is stopped' }
+    if (this.busy || this.exclusiveBusy) return { status: 'busy', message: 'another catalog operation is in progress' }
+    const cfg = this.resolve(true)
+    if (!cfg.target) return { status: 'unavailable', message: cfg.reason ?? 'no catalog target' }
+    this.busy = 'undo'
+    try { return await this.store.undoRebuild(cfg.target.absolute) }
     finally { this.busy = undefined; this.flushPending() }
   }
 

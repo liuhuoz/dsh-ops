@@ -149,7 +149,7 @@ export const RUNTIME_DESCRIPTORS: readonly InvocationDescriptor[] = Object.freez
   }) }),
   // The organizer card reads and saves the always-visible host list; neither call invokes a model.
   method('wizardPins'), method('wizardSetPins', { wire: 'request', codec: codec('WizardPinRequest', parseWizardPinRequest) }),
-  // Catalog maintainer actions: status, routes, rebuild, retry and version restore.
+  // Catalog maintainer actions: status, routes, rebuild, retry, version restore and rebuild undo.
   method('catalogStatus'),
   method('catalogModels'),
   method('catalogRememberRoute', { wire: 'route', codec: codec('CatalogRoute', parseCatalogRoute) }),
@@ -157,5 +157,6 @@ export const RUNTIME_DESCRIPTORS: readonly InvocationDescriptor[] = Object.freez
   method('catalogRetryFailed'),
   method('catalogSetAutoMaintenance', { wire: 'enabled', codec: codec('CatalogAutoMaintenance', parseCatalogAutoMaintenance) }),
   method('catalogRestoreVersion', { wire: 'versionId', codec: codec('CatalogVersionId', parseCatalogVersionId) }),
+  method('catalogUndoRebuild'),
 ])
 export const RUNTIME_REMOTE = Object.freeze({ package: 'dsh-ops', descriptors: RUNTIME_DESCRIPTORS })

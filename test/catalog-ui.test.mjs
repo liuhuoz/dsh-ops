@@ -35,6 +35,7 @@ async function mount(locale, statusValue = status, replies = {}) {
     catalogRememberRoute: async route => { calls.push(['route', route]); return ok(replies.remember ?? models) },
     catalogSetAutoMaintenance: async enabled => { calls.push(['auto', enabled]); const reply = typeof replies.auto === 'function' ? await replies.auto(enabled) : replies.auto ?? { ...current(), autoMaintenance: enabled }; return ok(reply) },
     catalogRestoreVersion: async id => { calls.push(['restore', id]); return ok(replies.restore ?? { status: 'written' }) },
+    catalogUndoRebuild: async () => { calls.push(['undo']); const reply = typeof replies.undo === 'function' ? await replies.undo() : replies.undo ?? { status: 'written' }; return ok(reply) },
   }
   const container = document.createElement('div'); document.body.append(container)
   const root = createRoot(container)
@@ -469,6 +470,29 @@ await test('failure attention expands to the failure list and paused maintenance
     assert.ok(text.includes(en.catalogPaused + ' no model route has been selected yet'), text)
     assert.ok(text.includes(en.catalogPending + ' 0 · ' + en.catalogStale + ' 0 · ' + en.catalogOrphaned + ' 0'), text)
   } finally { await pausedCard.close() }
+})
+
+await test('rebuild history shows manual-edit and backup details and Undo restores through the remote', async () => {
+  for (const locale of [en, zh]) {
+    let current = { ...status, records: [
+      { type: 'notice', id: 'n1', at: Date.parse('2026-12-26T08:32:05Z'), kind: 'rebuild', summary: 'rebuilt catalog: 2 flat entries, 1 groups', manualEdits: true, backup: 'catalog.json.bak-20261226T083205000Z-abcd', undoable: true },
+      { type: 'notice', id: 'n0', at: Date.parse('2026-12-25T05:11:36Z'), kind: 'rebuild', summary: 'rebuilt catalog: 1 flat entries, 0 groups', manualEdits: false, undoable: false },
+    ] }
+    const card = await mount(locale, () => current, { undo: () => { current = { ...current, records: current.records.map(record => record.type === 'notice' && record.id === 'n1' ? { ...record, undoable: false, undoneAt: Date.parse('2026-12-26T09:00:00Z') } : record) }; return { status: 'written' } } })
+    try {
+      let text = card.container.textContent
+      assert.ok(text.includes(locale.catalogManualEdits), text)
+      assert.ok(text.includes(locale.catalogBackup + ': catalog.json.bak-20261226T083205000Z-abcd'), text)
+      assert.ok(text.includes('rebuilt catalog: 2 flat entries, 1 groups'), text)
+      const undoButtons = () => [...card.container.querySelectorAll('.ops-catalog-records button')].filter(button => button.textContent === locale.catalogUndo)
+      assert.equal(undoButtons().length, 1)
+      await act(async () => { undoButtons()[0].click(); await Promise.resolve(); await Promise.resolve() })
+      assert.deepEqual(card.calls, [['undo']])
+      text = card.container.textContent
+      assert.ok(text.includes(translate(locale, 'catalogUndone', { time: new Date(Date.parse('2026-12-26T09:00:00Z')).toLocaleString() })), text)
+      assert.equal(undoButtons().length, 0)
+    } finally { await card.close() }
+  }
 })
 
 report('catalog-ui')

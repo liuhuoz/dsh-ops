@@ -209,6 +209,40 @@ await test('manual rebuild records a version and restoreVersion switches back to
   } finally { await maintainer.dispose() }
 }))
 
+await test('manual rebuild backs up a manually edited catalog, flags it, and undo restores it and emits catalog-saved', () => withTempDir('maint-undo', async home => {
+  const original = doc()
+  const file = write(home, 'catalog.json', original)
+  const originalText = fs.readFileSync(file, 'utf8')
+  const events = []
+  writeLastRoute(home, { provider: 'p', model: 'm' })
+  const llm = fakeLlm((text, _call, options) => isFlatCall(options) ? cover(text) : { groups: [], flat: ['read_docs'] })
+  const maintainer = new TestCatalogMaintainer({ context: context(events), env: { DSH_HOME: home }, config: () => ({ 'ops-ptc': { toolIndexFile: 'catalog.json' } }), llm: () => llm, tools: () => tools('read_docs') })
+  await maintainer.start()
+  try {
+    assert.equal(llm.calls.length, 0)
+    const result = await maintainer.rebuildNow()
+    assert.equal(result.status, 'written', JSON.stringify(result))
+    let status = maintainer.status()
+    const notice = status.records.find(record => record.type === 'notice' && record.undoable)
+    assert.ok(notice, JSON.stringify(status.records))
+    assert.equal(notice.manualEdits, true)
+    assert.ok(notice.backup)
+    assert.equal(fs.readFileSync(path.join(home, notice.backup), 'utf8'), originalText)
+    assert.notEqual(fs.readFileSync(file, 'utf8'), originalText)
+    const savedCount = events.filter(event => event.event === 'dsh-ops/catalog-saved').length
+    const undone = await maintainer.undoRebuild()
+    assert.equal(undone.status, 'written', JSON.stringify(undone))
+    assert.equal(fs.readFileSync(file, 'utf8'), originalText)
+    assert.equal(events.filter(event => event.event === 'dsh-ops/catalog-saved').length, savedCount + 1)
+    status = maintainer.status()
+    assert.equal(status.records.some(record => record.type === 'notice' && record.undoable), false)
+    assert.equal(status.records.some(record => record.type === 'notice' && typeof record.undoneAt === 'number'), true)
+    const after = fs.readFileSync(file, 'utf8')
+    assert.equal((await maintainer.undoRebuild()).status, 'failed')
+    assert.equal(fs.readFileSync(file, 'utf8'), after)
+  } finally { await maintainer.dispose() }
+}))
+
 await test('a drifted flat entry is refreshed in place while structure stays unchanged', () => withTempDir('maint-refresh', async home => {
   write(home, 'catalog.json', doc({ opsToolRevisions: { read_docs: 'old-stamp' } }))
   writeLastRoute(home, { provider: 'p', model: 'm' })

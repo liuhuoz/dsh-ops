@@ -56,6 +56,7 @@ export function CatalogMaintenance({ api, t }: { api: RuntimeRemote; t: Translat
   }
   async function rebuild() { await act(() => api.catalogRebuild()) }
   async function restore(versionId: string) { setConfirmVersion(undefined); await act(() => api.catalogRestoreVersion(versionId)) }
+  async function undo() { await act(() => api.catalogUndoRebuild()) }
   async function toggleAuto(enabled: boolean) {
     if (busy) return
     setBusy(true); setStopping(!enabled); setError(undefined); setMessage(undefined)
@@ -125,6 +126,13 @@ export function CatalogMaintenance({ api, t }: { api: RuntimeRemote; t: Translat
             </div>
           </div>
         : <button type="button" className="ops-small" disabled={busy} onClick={() => setConfirmVersion(record.id)}>{t('catalogRestoreVersion')}</button>)}
+    </li>
+    if (record.type === 'notice') return <li key={record.id} className="ops-catalog-record">
+      <div>{formatTime(record.at)} · {successLabel(record.kind, t)} · {record.summary}</div>
+      {record.manualEdits && <div className="ops-field-hint">{t('catalogManualEdits')}</div>}
+      {record.backup && <div className="ops-field-hint">{t('catalogBackup')}: {record.backup}</div>}
+      {record.undoneAt !== undefined && <div className="ops-note">{t('catalogUndone', { time: formatTime(record.undoneAt) })}</div>}
+      {record.undoable && <button type="button" className="ops-small" disabled={busy} onClick={() => void undo()}>{t('catalogUndo')}</button>}
     </li>
     if (record.type === 'failure') return <li key={record.id} className="ops-catalog-record">
       {formatTime(record.at)} · {t('catalogFailureCount')} · {record.key}: {record.reason}

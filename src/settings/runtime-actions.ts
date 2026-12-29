@@ -124,6 +124,12 @@ export class RuntimeActions {
       ? { status: 'unavailable', message: 'the catalog maintainer is not mounted in this deployment' }
       : this.options.catalog.restoreVersion(versionId)
   }
+  /** Undo the latest rebuild from its timestamped backup. */
+  async catalogUndoRebuild(): Promise<CatalogActionResult> {
+    return this.options.catalog === undefined
+      ? { status: 'unavailable', message: 'the catalog maintainer is not mounted in this deployment' }
+      : this.options.catalog.undoRebuild()
+  }
   snapshot(): RuntimeSnapshot {
     const powerShell = hostPwshUpgradePlan(this.options)
     const modes = this.modeViews()
