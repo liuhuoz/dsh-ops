@@ -314,16 +314,21 @@ export class CatalogMaintainer {
   }
 
   /** Verify only the supplied full-rebuild, accepted-commit or explicit-retry binding targets. */
-  private async verifyCatalogBindings(cfg: ResolvedCatalog, document: string, names: readonly string[]): Promise<void> {
-    for (const key of [...this.failures.keys()]) if (key.startsWith('verify:')) this.failures.delete(key)
+  private async verifyCatalogBindings(cfg: ResolvedCatalog, document: string, names: readonly string[], full = false): Promise<void> {
     const targets = [...new Set(names)]
+    if (full) {
+      for (const key of [...this.failures.keys()]) if (key.startsWith('verify:')) this.failures.delete(key)
+    } else {
+      for (const name of targets) this.failures.delete('verify:' + name)
+      this.failures.delete('verify:catalog')
+    }
     if (targets.length === 0) return
     try {
       const parsed = parseCatalog(JSON.parse(document), 'catalog verification', 'user')
       const flat = new Map(parsed.entries.filter(entry => entry.kind === 'host').map(entry => [entry.executor, entry]))
       const items: IndexedTool[] = targets.map(name => flat.get(name) ?? { id: 'verify:' + name, name, description: '', executor: name, kind: 'host', source: 'user' })
       if (items.length === 0) return
-      const report: BindingReport = { success: [], failed: [], unverified: [], missing: [] }
+      const report: BindingReport = { success: [], failed: [], unverified: [] }
       await this.verify(this.options.context, items, report)
       for (const name of new Set(report.failed)) await this.recordFailure(cfg, 'verify:' + name, 'binding verification failed for ' + name)
       if (report.problem !== undefined) await this.recordFailure(cfg, 'verify:catalog', 'binding verification could not run: ' + report.problem)
@@ -734,7 +739,7 @@ export class CatalogMaintainer {
         await this.noticeFailure(cfg, name, reason)
       }
       this.clearRetry('rebuild', 'rebuild-retry')
-      await this.verifyCatalogBindings(cfg, plan.document, this.verificationTargets(cfg, plan.document))
+      await this.verifyCatalogBindings(cfg, plan.document, this.verificationTargets(cfg, plan.document), true)
       await this.reportCommitWarning(cfg, 'rebuild', result)
       if (!cfg.configured) {
         const settings = this.settings()

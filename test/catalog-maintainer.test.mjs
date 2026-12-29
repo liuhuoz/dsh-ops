@@ -882,7 +882,7 @@ await test('full rebuild verifies flat and group bindings; only failed results b
   })
   const verifier = async (_ctx, items, report) => {
     inspected.push(items.map(item => item.executor).sort())
-    if (mode === 'mixed') for (const item of items) { if (item.executor === 'read_docs') report.failed.push(item.executor); else if (item.executor === 'mcp__srv__one') report.unverified.push(item.executor); else report.missing.push(item.executor) }
+    if (mode === 'mixed') for (const item of items) { if (item.executor === 'read_docs') report.failed.push(item.executor); else report.unverified.push(item.executor) }
     else for (const item of items) report.success.push(item.executor)
   }
   const maintainer = new TestCatalogMaintainer({ context: context([], { agentTeams: {}, subagents: {} }), env: { DSH_HOME: home }, config: () => ({ 'ops-ptc': { toolIndexFile: 'catalog.json' } }), llm: () => llm, tools: () => registry, retryDelays: [], bindingVerifier: verifier })
