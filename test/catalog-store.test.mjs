@@ -252,4 +252,29 @@ await test('rebuild backup notices keep the newest five and remove older backups
   assert.equal(notices.filter(record => record.undoable).length, 1)
 }))
 
+await test('version trimming never removes a file outside the catalog versions directory', () => withTempDir('catalog-store-snapshot-containment', async home => {
+  const { store, file } = setup(home)
+  const first = await store.commit(file, undefined, doc('A'), 'refresh')
+  assert.equal(first.status, 'written', JSON.stringify(first))
+  const victim = path.join(path.dirname(home), 'snapshot-victim-' + path.basename(home) + '.txt')
+  fs.writeFileSync(victim, 'do not delete')
+  const statePath = path.join(home, 'dsh-ops', 'catalog-state.json')
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+  const entry = Object.values(state.catalogs)[0]
+  const base = entry.versions[0]
+  entry.versions = [
+    { ...base, id: 'evil', snapshot: path.relative(home, victim) },
+    { ...base, id: 'v1' }, { ...base, id: 'v2' }, { ...base, id: 'v3' }, { ...base, id: 'v4' },
+  ]
+  entry.currentVersionId = 'v4'
+  fs.writeFileSync(statePath, JSON.stringify(state, null, 2))
+  const after = await store.commit(file, doc('A'), doc('B'), 'refresh')
+  assert.equal(after.status, 'written', JSON.stringify(after))
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'do not delete')
+  const saved = onlyEntry(home)
+  assert.equal(saved.versions.some(version => version.id === 'evil'), false)
+  assert.equal(store.historyView(file).records.some(record => record.type === 'version' && record.id === 'evil'), false)
+  fs.rmSync(victim, { force: true })
+}))
+
 report('catalog-store')

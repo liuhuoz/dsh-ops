@@ -64,9 +64,16 @@ const errorText = (error: unknown): string => error instanceof Error ? error.mes
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const isKind = (value: unknown): value is 'rebuild' | 'extend' | 'refresh' => value === 'rebuild' || value === 'extend' || value === 'refresh'
 const optionalNumber = (value: unknown): boolean => value === undefined || typeof value === 'number'
+const snapshotPrefix = CATALOG_VERSIONS_DIR.replace(/\\/gu, '/') + '/'
+const snapshotSafe = (snapshot: string): boolean => {
+  const normalized = snapshot.replace(/\\/gu, '/')
+  if (!normalized.startsWith(snapshotPrefix)) return false
+  const name = normalized.slice(snapshotPrefix.length)
+  return name.length > 0 && name !== '.' && name !== '..' && !name.includes('/') && !name.includes('\0')
+}
 const isVersion = (value: unknown): value is CatalogVersionRecord => isRecord(value)
   && typeof value.id === 'string' && typeof value.at === 'number' && isKind(value.kind)
-  && typeof value.digest === 'string' && typeof value.snapshot === 'string'
+  && typeof value.digest === 'string' && typeof value.snapshot === 'string' && snapshotSafe(value.snapshot)
   && optionalNumber(value.added) && optionalNumber(value.changed)
 const isFailure = (value: unknown): value is CatalogFailureRecord => isRecord(value)
   && typeof value.id === 'string' && typeof value.at === 'number' && typeof value.key === 'string' && typeof value.reason === 'string'
@@ -152,6 +159,7 @@ export class CatalogStore {
   }
 
   private snapshotValid(record: CatalogVersionRecord): boolean {
+    if (!snapshotSafe(record.snapshot)) return false
     try {
       const text = readExisting(this.snapshotPath(record.snapshot), this.home)
       return text !== undefined && digest(text) === record.digest
@@ -165,7 +173,14 @@ export class CatalogStore {
   }
 
   private removeSnapshot(record: CatalogVersionRecord): void {
-    try { fs.rmSync(this.snapshotPath(record.snapshot), { force: true }) } catch { /* best effort */ }
+    if (!snapshotSafe(record.snapshot)) return
+    try {
+      const root = fs.realpathSync.native(path.join(this.home, CATALOG_VERSIONS_DIR))
+      const absolute = this.snapshotPath(record.snapshot)
+      const real = fs.realpathSync.native(absolute)
+      if (real !== root && !real.startsWith(root + path.sep)) return
+      fs.rmSync(absolute, { force: true })
+    } catch { /* best effort */ }
   }
 
   private backupFileName(key: string, at: number): string {
