@@ -23,8 +23,11 @@ export function CatalogMaintenance({ api, t }: { api: RuntimeRemote; t: Translat
       const [statusReply, modelReply] = await Promise.all([api.catalogStatus(), api.catalogModels()])
       if (statusReply.ok) setStatus(statusReply.value); else setError(statusReply.error.message)
       if (modelReply.ok) {
-        setModels(modelReply.value)
-        setRoute(current => current || modelReply.value.selected || modelReply.value.models[0]?.key || '')
+        const modelView = modelReply.value
+        setModels(modelView)
+        const available = new Set(modelView.models.map(option => option.key))
+        const fallback = modelView.selected && available.has(modelView.selected) ? modelView.selected : modelView.models[0]?.key ?? ''
+        setRoute(current => available.has(current) ? current : fallback)
       } else setError(modelReply.error.message)
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
   }
@@ -167,6 +170,8 @@ export function CatalogMaintenance({ api, t }: { api: RuntimeRemote; t: Translat
       {status.route && <div>{t('catalogRoute')}: {status.route.provider} · {status.route.model}</div>}
     </div>}
     <div className="ops-field-hint">{t('catalogRouteHint')}</div>
+    {models?.problem && <p className="ops-field-error" role="alert">{models.problem}</p>}
+    {models?.note && <p className={models.status === 'unavailable' ? 'ops-field-error' : 'ops-field-hint'} role={models.status === 'unavailable' ? 'alert' : undefined}>{models.note}</p>}
     <select aria-label={t('catalogRoute')} className="ops-input" value={route} disabled={busy || !models?.models.length} onChange={event => setRoute(event.currentTarget.value)}>
       {(models?.models ?? []).map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
     </select>

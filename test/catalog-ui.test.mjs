@@ -29,8 +29,8 @@ async function mount(locale, statusValue = status, replies = {}) {
   const current = () => typeof statusValue === 'function' ? statusValue() : statusValue
   const api = {
     catalogStatus: async () => ok(current()),
-    catalogModels: async () => ok(models),
-    catalogRebuild: async () => { calls.push(['rebuild']); return ok(replies.rebuild ?? { status: 'written' }) },
+    catalogModels: async () => ok(typeof replies.models === 'function' ? replies.models() : replies.models ?? models),
+    catalogRebuild: async () => { calls.push(['rebuild']); const reply = typeof replies.rebuild === 'function' ? await replies.rebuild() : replies.rebuild ?? { status: 'written' }; return ok(reply) },
     catalogRetryFailed: async () => { calls.push(['retry']); return ok(replies.retry ?? { ...current(), pending: [], stale: [], orphaned: [], failures: [] }) },
     catalogRememberRoute: async route => { calls.push(['route', route]); return ok(replies.remember ?? models) },
     catalogSetAutoMaintenance: async enabled => { calls.push(['auto', enabled]); const reply = typeof replies.auto === 'function' ? await replies.auto(enabled) : replies.auto ?? { ...current(), autoMaintenance: enabled }; return ok(reply) },
@@ -493,6 +493,33 @@ await test('rebuild history shows manual-edit and backup details and Undo restor
       assert.equal(undoButtons().length, 0)
     } finally { await card.close() }
   }
+})
+
+await test('maintenance falls back when the remembered model route is removed', async () => {
+  const firstModels = { status: 'completed', models: [{ key: 'm1', provider: 'p', model: 'm', label: 'p · m' }], selected: 'm1' }
+  const secondModels = { status: 'completed', models: [{ key: 'n1', provider: 'p', model: 'n', label: 'p · n' }] }
+  let currentModels = firstModels
+  const card = await mount(en, status, { models: () => currentModels, rebuild: () => { currentModels = secondModels; return { status: 'written' } } })
+  try {
+    const select = () => card.container.querySelector('select')
+    assert.equal(select().value, 'm1')
+    const rebuild = [...card.container.querySelectorAll('button')].find(button => button.textContent === en.catalogRebuild)
+    await act(async () => { rebuild.click(); await new Promise(resolve => setTimeout(resolve, 0)); await Promise.resolve() })
+    assert.equal(select().value, 'n1')
+    const remember = [...card.container.querySelectorAll('button')].find(button => button.textContent === en.catalogRemember)
+    await act(async () => { remember.click(); await Promise.resolve(); await Promise.resolve() })
+    assert.deepEqual(card.calls.filter(call => call[0] === 'route').at(-1), ['route', { provider: 'p', model: 'n' }])
+  } finally { await card.close() }
+})
+
+await test('maintenance shows unavailable model catalog notes and configuration problems', async () => {
+  const unavailable = { status: 'unavailable', models: [], note: 'catalog service offline', problem: 'no toolIndexFile is configured' }
+  const card = await mount(en, status, { models: unavailable })
+  try {
+    const text = card.container.textContent
+    assert.ok(text.includes('catalog service offline'), text)
+    assert.ok(text.includes('no toolIndexFile is configured'), text)
+  } finally { await card.close() }
 })
 
 report('catalog-ui')

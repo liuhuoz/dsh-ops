@@ -966,4 +966,17 @@ await test('refresh verifies only the flat entries updated by that commit', () =
   } finally { await maintainer.dispose() }
 }))
 
+await test('models omits a remembered route that the host no longer offers', () => withTempDir('maint-models-stale-route', async home => {
+  writeLastRoute(home, { provider: 'p', model: 'old' })
+  const services = { modelController: { catalog: async () => ({ groups: [{ id: 'p', models: [{ id: 'fresh' }] }], failures: [] }) } }
+  const llm = { listProviders() { throw new Error('unused') }, async listModels() { throw new Error('unused') }, stream() { throw new Error('unused') } }
+  const maintainer = new TestCatalogMaintainer({ context: context([], services), env: { DSH_HOME: home }, config: () => ({ 'ops-ptc': { toolIndexFile: 'catalog.json' } }), llm: () => llm, tools: () => tools('read_docs') })
+  try {
+    const view = await maintainer.models()
+    assert.equal(view.status, 'completed')
+    assert.deepEqual(view.models.map(option => option.provider + '/' + option.model), ['p/fresh'])
+    assert.equal(view.selected, undefined)
+  } finally { await maintainer.dispose() }
+}))
+
 report('catalog-maintainer')

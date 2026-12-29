@@ -10,11 +10,13 @@ export function catalogModelsView(catalog: HostModelCatalog, cfg: ResolvedCatalo
     models.push({ key: modelKey({ provider: group.id, model: model.id }), provider: group.id, model: model.id, label: group.id + ' · ' + (model.name ?? model.id) })
   }
   const failures = (catalog.failures ?? []).map(failure => (failure.id ? failure.id + ': ' : '') + failure.message)
+  const lastKey = last === undefined ? undefined : modelKey(last)
+  const selected = lastKey !== undefined && models.some(option => option.key === lastKey) ? lastKey : undefined
   const target = cfg.target?.relative
   return {
     status: models.length ? 'completed' : 'unavailable', models,
     ...(models.length === 0 ? { note: failures.length ? failures.join('; ') : 'no configured provider offers a model' } : {}),
-    ...(last ? { selected: modelKey(last) } : {}), ...(target ? { target } : {}),
+    ...(selected ? { selected } : {}), ...(target ? { target } : {}),
     ...(cfg.reason && !cfg.enabled ? { problem: cfg.reason } : {}),
   }
 }
