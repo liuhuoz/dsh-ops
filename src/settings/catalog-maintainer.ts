@@ -158,21 +158,22 @@ export class CatalogMaintainer {
     return { live: snapshot.live, ignoredPrefixes: cfg.ignored, pinned: cfg.pinned }
   }
 
-  /** Bound one await by the single model-call budget and the maintainer lifetime. */
+  /** Bound one await by the single model-call budget and the maintainer/automatic-run lifetime. */
   private async bounded<T>(work: Promise<T>, label: string): Promise<T> {
     const budget = this.timeoutMs()
     const limit = deadline(budget, label + ' timed out after ' + budget + 'ms')
+    const signal = this.signal()
     let onAbort: (() => void) | undefined
     const stopped = new Promise<never>((_resolve, reject) => {
       const stop = (): void => reject(new Error('catalog maintenance stopped'))
-      if (this.lifetime.signal.aborted) { stop(); return }
+      if (signal.aborted) { stop(); return }
       onAbort = stop
-      this.lifetime.signal.addEventListener('abort', stop, { once: true })
+      signal.addEventListener('abort', stop, { once: true })
     })
     try { return await Promise.race([work, limit.promise, stopped]) }
     finally {
       limit.cancel()
-      if (onAbort !== undefined) this.lifetime.signal.removeEventListener('abort', onAbort)
+      if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
     }
   }
 

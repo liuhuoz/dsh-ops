@@ -213,4 +213,31 @@ await test('turning auto maintenance off does not abort an in-flight manual rebu
   } finally { await maintainer.dispose() }
 }))
 
+await test('turning auto maintenance off cancels a hanging host model catalog lookup', () => withTempDir('maint-auto-host-catalog-abort', async home => {
+  write(home, 'catalog.json', doc())
+  writeLastRoute(home, { provider: 'p', model: 'm' })
+  let waiting
+  const startedWait = new Promise(resolve => { waiting = resolve })
+  const services = { modelController: { catalog: () => { waiting(); return new Promise(() => {}) } } }
+  const ctx = { get: name => services[name], emit: () => {}, on: () => () => {} }
+  const llm = fakeLlm([])
+  const maintainer = new TestCatalogMaintainer({ context: ctx, env: { DSH_HOME: home }, config: () => ({ 'ops-ptc': { toolIndexFile: 'catalog.json' } }),
+    llm: () => llm, tools: () => tools('read_docs', 'mcp__srv__one', 'new_tool'), timeoutMs: 1000, retryDelays: [] })
+  const started = maintainer.start()
+  try {
+    await startedWait
+    assert.equal(maintainer.status().busy, 'reconcile')
+    const stopping = maintainer.setAutoMaintenance(false)
+    const result = await Promise.race([
+      stopping,
+      new Promise(resolve => setTimeout(() => resolve('timeout'), 100)),
+    ])
+    assert.notEqual(result, 'timeout', 'stopping auto maintenance must not wait for the host catalog timeout')
+    assert.equal(result.autoMaintenance, false)
+    await started
+    assert.equal(maintainer.status().busy, undefined)
+    assert.equal(maintainer.status().failures.some(failure => failure.target === 'reconcile'), false)
+  } finally { await maintainer.dispose(); await started }
+}))
+
 report('catalog-auto-maintenance')
