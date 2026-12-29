@@ -11,10 +11,11 @@ import { readAutoMaintenance, writeAutoMaintenance } from './catalog-policy.js'
 import type { CatalogProgressView } from './catalog-contract.js'
 import type {
   CatalogMaintainerOptions, CatalogSettings, CatalogToolRegistry, CatalogMaintenanceStatus, CatalogOperationResult,
-  CatalogModelOption, CatalogModelsView, HostModelCatalog, HostModelCatalogFailure, HostModelCatalogGroup, HostModelCatalogModel,
+  CatalogModelsView, HostModelCatalog, HostModelCatalogFailure, HostModelCatalogGroup, HostModelCatalogModel,
   HostModelCatalogService, ResolvedCatalog, Snapshot,
 } from './catalog-maintainer-types.js'
-import { CATALOG_CHANGED, CatalogEnumerationError, catalogRevision, errorText, hasProposal, isPermanent, mergeProposals, modelKey, uncoveredTools } from './catalog-maintainer-utils.js'
+import { CATALOG_CHANGED, CatalogEnumerationError, catalogRevision, errorText, hasProposal, isPermanent, mergeProposals, uncoveredTools } from './catalog-maintainer-utils.js'
+import { catalogModelsView } from './catalog-models-view.js'
 export type { CatalogToolRegistry, CatalogSettings, CatalogMaintainerOptions, CatalogFailure, CatalogMaintenanceStatus, CatalogModelOption, CatalogModelsView, CatalogOperationResult } from './catalog-maintainer-types.js'
 import { collectSessionUsage } from './session-usage.js'
 import { buildUsageInput } from './session-usage.js'
@@ -199,22 +200,6 @@ export class CatalogMaintainer {
       return { groups, failures }
     })()
     return await this.bounded(work, 'the host model catalog')
-  }
-
-  private modelsView(catalog: HostModelCatalog, cfg: ResolvedCatalog, selected?: ModelRoute): CatalogModelsView {
-    const models: CatalogModelOption[] = []
-    for (const group of catalog.groups) for (const model of group.models) {
-      models.push({ key: modelKey({ provider: group.id, model: model.id }), provider: group.id, model: model.id, label: group.id + ' · ' + (model.name ?? model.id) })
-    }
-    const failures = (catalog.failures ?? []).map(failure => (failure.id ? failure.id + ': ' : '') + failure.message)
-    const last = selected ?? readLastRoute(this.home())
-    const target = cfg.target?.relative
-    return {
-      status: models.length ? 'completed' : 'unavailable', models,
-      ...(models.length === 0 ? { note: failures.length ? failures.join('; ') : 'no configured provider offers a model' } : {}),
-      ...(last ? { selected: modelKey(last) } : {}), ...(target ? { target } : {}),
-      ...(cfg.reason && !cfg.enabled ? { problem: cfg.reason } : {}),
-    }
   }
 
   /** Explain a route lookup that could not be answered because its provider (or every provider) failed. */
@@ -902,7 +887,7 @@ export class CatalogMaintainer {
   async models(): Promise<CatalogModelsView> {
     const cfg = this.resolve(true)
     try {
-      return this.modelsView(await this.hostCatalog(), cfg)
+      return catalogModelsView(await this.hostCatalog(), cfg, readLastRoute(this.home()))
     } catch (error) {
       const target = cfg.target?.relative
       return { status: 'unavailable', models: [], note: errorText(error), ...(target ? { target } : {}), ...(cfg.reason && !cfg.enabled ? { problem: cfg.reason } : {}) }
@@ -933,7 +918,7 @@ export class CatalogMaintainer {
     }
     this.paused = undefined
     this.failures.delete('route')
-    return this.modelsView(catalog, cfg, route)
+    return catalogModelsView(catalog, cfg, route)
   }
 
   /** Attach listeners/timers and run the initial reconcile. */
