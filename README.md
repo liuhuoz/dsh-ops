@@ -31,6 +31,15 @@
 - PTC SDK 目录包含 18 个 API：15 个文件/文档工具，加批处理、结果引用和加载器。
 - 可与 [Tranquillitatis-Lab/dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) 搭配使用。两个插件都属于独立乘区，和上下文管理/记忆框架/上下文压缩/提示词注入等token节省方案乘算叠加
 
+## 完整目录维护实现说明
+
+本实现基于上游 `main`（0.5.13），集成了分层工具目录的核心能力，并包含完整的目录生成、维护与持久化实现。与上游 `main` 及核心 PR #1394 的主要差异如下：
+
+- 包含 layered group tools index 核心能力：version 3 目录的 `groups`、`ignoredHostTools`、分组与成员的搜索/选择、`ops_tool_info` 分组信息和作用域锁支持。
+- 额外包含完整的目录维护实现：`CatalogMaintainer`、`CatalogStore`（版本历史、快照、备份、Undo）、自动维护与失败重试、绑定验证、目录维护 RPC 及对应的设置页 UI。
+- 旧版目录向导已移除；上游已有的 pinned-host 白名单（`wizardPins` / `wizardSetPins` 与 `PinEditor`）已迁移到新的 pins 服务并保留。
+- 与核心 PR #1394 的区别：#1394 只提供分层目录格式的运行时消费和旧向导最小兼容，不包含本实现的目录生成、维护、持久化和完整 UI。
+- `docs/` 下的用户文档未随本实现同步更新。
 <p align="center">
   <img src="https://github.com/user-attachments/assets/8238e4cd-61aa-4740-83bf-3aa6dd61291b" height="300" alt="dsh token 效率">
   &nbsp;&nbsp;&nbsp;
